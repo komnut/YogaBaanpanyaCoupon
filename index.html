@@ -4,6 +4,9 @@
   <meta charset="UTF-8">
   <title>Yoga Bann Panya Card</title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" href="favicon-32.png" sizes="32x32">
+  <link rel="apple-touch-icon" href="favicon-180.png">
   <!-- Kanit Font -->
   <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;700&display=swap" rel="stylesheet"/>
   <!-- Bootstrap 5 CSS -->
@@ -68,29 +71,52 @@
     }
     .canvas-item {
       border: 2px solid black;
-      width: 350px;
-      height: 151px;
+      width: 92mm;
+      height: 39.7mm;
       background: #fff;
       margin: 0 auto;
       display: block;
+      box-sizing: border-box;
     }
+    @media (max-width: 600px) {
+      .canvas-item {
+        width: 100%;
+        max-width: 350px;
+        height: auto;
+        aspect-ratio: 400 / 200;
+      }
+    }
+    #printFrame { display: none; }
     /* ซ่อนฟอร์มและรูป preview เมื่อ print */
-    /* ทดสอบ */
     @media print {
+      @page {
+        size: A4 portrait;
+        margin: 10mm;
+      }
       body > .center-container,
+      body > #sourceImage,
       #sourceImage,
       #canvas0 {
         display: none !important;
       }
       .canvas-grid {
         display: grid !important;
+        grid-template-columns: repeat(2, 1fr);
+        grid-template-rows: repeat(5, 1fr);
+        gap: 0;
         padding: 0;
+        width: 100%;
+        justify-items: center;
+        align-items: center;
       }
       body {
         margin: 0;
+        background: #fff;
       }
       .canvas-item {
         display: block !important;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
       }
     }
   </style>
@@ -108,7 +134,7 @@
       </div>
       <div class="btn-group mt-2">
         <button type="button" onclick="updateCards()" class="btn btn-primary w-50 me-2">Preview</button>
-        <button type="button" onclick="printCanvases()" class="btn btn-success w-50">Print</button>
+        <button type="button" id="printBtn" onclick="printCanvases()" class="btn btn-success w-50">Print</button>
       </div>
     </form>
 
@@ -133,6 +159,7 @@
     <canvas id="canvas10" class="canvas-item" width="400" height="200"></canvas>
   </div>
 
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
   <script>
     const image = document.getElementById("sourceImage");
     const previewId = 'canvas0';
@@ -196,14 +223,86 @@
       drawAllPrintCards(name, expDate); // เตรียมข้อมูลไว้ล่วงหน้า
     }
 
-    function printCanvases() {
-      document.getElementById('canvasGrid').style.display = 'grid';
-      setTimeout(() => {
-        window.print();
-        setTimeout(() => {
-          document.getElementById('canvasGrid').style.display = 'none';
-        }, 500);
-      }, 100);
+    function isIOS() {
+      return /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    }
+
+    function mmToPx(mm, dpi) {
+      return Math.round((mm / 25.4) * dpi);
+    }
+
+    const CARD_W_MM = 92;
+    const CARD_H_MM = 39.7;
+
+    function renderCardImage(canvas) {
+      const dpi = 600;
+      const out = document.createElement('canvas');
+      out.width = mmToPx(CARD_W_MM, dpi);
+      out.height = mmToPx(CARD_H_MM, dpi);
+      const ctx = out.getContext('2d');
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(canvas, 0, 0, canvas.width, canvas.height, 0, 0, out.width, out.height);
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(0.5, 0.5, out.width - 1, out.height - 1);
+      return out;
+    }
+
+    function buildPrintPdf() {
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
+
+      doc.setProperties({ title: 'Print Cards', creator: 'Yoga Bann Panya Card' });
+
+      const a4W = 210;
+      const a4H = 297;
+      const cols = 2;
+      const rows = 5;
+      const blockW = cols * CARD_W_MM;
+      const blockH = rows * CARD_H_MM;
+      const startX = (a4W - blockW) / 2;
+      const startY = (a4H - blockH) / 2;
+
+      canvasIds.forEach((canvasId, index) => {
+        const canvas = document.getElementById(canvasId);
+        const x = startX + (index % cols) * CARD_W_MM;
+        const y = startY + Math.floor(index / cols) * CARD_H_MM;
+        const img = renderCardImage(canvas);
+        doc.addImage(img.toDataURL('image/jpeg', 0.95), 'JPEG', x, y, CARD_W_MM, CARD_H_MM, undefined, 'FAST');
+      });
+
+      return doc.output('blob');
+    }
+
+    async function printCanvases() {
+      updateCards();
+      const fileName = 'print-cards-' + Date.now() + '.pdf';
+      try {
+        const blob = buildPrintPdf();
+        const file = new File([blob], fileName, { type: 'application/pdf' });
+
+        if (isIOS() && navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: 'Print Cards' });
+          return;
+        }
+
+        const url = URL.createObjectURL(blob);
+        const printWindow = window.open(url, '_blank');
+        if (!printWindow) {
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = fileName;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        }
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+        alert('ไม่สามารถสร้างไฟล์พิมพ์ได้: ' + (err && err.message ? err.message : err));
+      }
     }
 
     // สำหรับกรณีที่ภาพถูก cache
